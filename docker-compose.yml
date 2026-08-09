@@ -1,0 +1,113 @@
+version: '3.8'
+
+services:
+  # ─── Core Mail Server ───
+  mail-core:
+    build:
+      context: .
+      dockerfile: packages/core/Dockerfile
+    ports:
+      - "25:25"
+      - "465:465"
+      - "587:587"
+      - "993:993"
+    environment:
+      - NODE_ENV=production
+      - MONGODB_URI=mongodb://mongo:27017/n0va_mail
+      - REDIS_URI=redis://redis:6379
+    depends_on:
+      - mongo
+      - redis
+    networks:
+      - n0va-net
+
+  # ─── API Server ───
+  mail-api:
+    build:
+      context: .
+      dockerfile: packages/api/Dockerfile
+    ports:
+      - "3000:3000"
+    environment:
+      - NODE_ENV=production
+      - PORT=3000
+      - MONGODB_URI=mongodb://mongo:27017/n0va_mail
+      - REDIS_URI=redis://redis:6379
+      - JWT_SECRET=${JWT_SECRET}
+    depends_on:
+      - mongo
+      - redis
+    networks:
+      - n0va-net
+
+  # ─── Web Client ───
+  mail-web:
+    build:
+      context: .
+      dockerfile: packages/web/Dockerfile
+    ports:
+      - "3001:3000"
+    environment:
+      - NEXT_PUBLIC_API_URL=http://localhost:3000
+    depends_on:
+      - mail-api
+    networks:
+      - n0va-net
+
+  # ─── MongoDB (Metadata) ───
+  mongo:
+    image: mongo:7.0
+    ports:
+      - "27017:27017"
+    volumes:
+      - mongo-data:/data/db
+      - ./infrastructure/mongo/init.js:/docker-entrypoint-initdb.d/init.js
+    environment:
+      - MONGO_INITDB_DATABASE=n0va_mail
+    networks:
+      - n0va-net
+
+  # ─── Redis (Cache + Queue) ───
+  redis:
+    image: redis:7-alpine
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis-data:/data
+    networks:
+      - n0va-net
+
+  # ─── MinIO (Object Storage) ───
+  minio:
+    image: minio/minio:latest
+    command: server /data --console-address ":9001"
+    ports:
+      - "9000:9000"
+      - "9001:9001"
+    volumes:
+      - minio-data:/data
+    environment:
+      - MINIO_ROOT_USER=n0vaadmin
+      - MINIO_ROOT_PASSWORD=n0vapassword
+    networks:
+      - n0va-net
+
+  # ─── ClamAV (Antivirus) ───
+  clamav:
+    image: clamav/clamav:latest
+    ports:
+      - "3310:3310"
+    volumes:
+      - clamav-db:/var/lib/clamav
+    networks:
+      - n0va-net
+
+volumes:
+  mongo-data:
+  redis-data:
+  minio-data:
+  clamav-db:
+
+networks:
+  n0va-net:
+    driver: bridge

@@ -1,0 +1,118 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: n0va-mail
+  labels:
+    app.kubernetes.io/name: n0va-mail
+    app.kubernetes.io/managed-by: kubectl
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: mail-api
+  namespace: n0va-mail
+  labels:
+    app: mail-api
+spec:
+  replicas: 3
+  selector:
+    matchLabels:
+      app: mail-api
+  template:
+    metadata:
+      labels:
+        app: mail-api
+    spec:
+      containers:
+        - name: mail-api
+          image: n0va/mail-api:latest
+          ports:
+            - containerPort: 3000
+          env:
+            - name: NODE_ENV
+              value: "production"
+            - name: PORT
+              value: "3000"
+            - name: MONGODB_URI
+              valueFrom:
+                secretKeyRef:
+                  name: n0va-secrets
+                  key: mongodb-uri
+            - name: REDIS_URI
+              valueFrom:
+                secretKeyRef:
+                  name: n0va-secrets
+                  key: redis-uri
+            - name: JWT_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: n0va-secrets
+                  key: jwt-secret
+          resources:
+            requests:
+              cpu: 250m
+              memory: 256Mi
+            limits:
+              cpu: "1"
+              memory: 512Mi
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: 3000
+            initialDelaySeconds: 10
+            periodSeconds: 30
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: 3000
+            initialDelaySeconds: 5
+            periodSeconds: 10
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: mail-api
+  namespace: n0va-mail
+spec:
+  selector:
+    app: mail-api
+  ports:
+    - port: 80
+      targetPort: 3000
+  type: ClusterIP
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: mail-api-ingress
+  namespace: n0va-mail
+  annotations:
+    nginx.ingress.kubernetes.io/rate-limit: "1000"
+    cert-manager.io/cluster-issuer: "letsencrypt-prod"
+spec:
+  tls:
+    - hosts:
+        - api.n0va.io
+      secretName: n0va-tls
+  rules:
+    - host: api.n0va.io
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: mail-api
+                port:
+                  number: 80
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: n0va-secrets
+  namespace: n0va-mail
+type: Opaque
+stringData:
+  mongodb-uri: "mongodb://mongo:27017/n0va_mail"
+  redis-uri: "redis://redis:6379"
+  jwt-secret: "change-me-in-production"
